@@ -183,6 +183,8 @@ Storage: same PVC claims; replacement pod has a new UID.
 Status: PASS
 ```
 
+In the run shown above, we first saw the replacement leader 9 seconds after the recorded pod deletion and verified full recovery at 66 seconds. In the earlier run, the membership check showed the replacement leader and confirmed the old FE was down at 21 seconds. We verified full recovery at 58 seconds. Full recovery included membership, tablet health, and metadata readback. These times mark when our checks observed each state. [FE-2 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e11d27c0543769eb3c5be56854d3be953afc59b1/docs/part-2-results.md#fe-2) · [Earlier FE-2 run](https://github.com/harsh098/starrocks-gke-fmea/blob/e11d27c0543769eb3c5be56854d3be953afc59b1/docs/part-2-earlier-results.md#fe-2).
+
 ### Tip
 
 BDB JE stores replication state in the FE metadata directory, configured through `meta_dir` and often mounted as `fe_meta`. A stale FE must catch up with the leader. An invalid BDB JE environment or damaged metadata can prevent the FE from starting or rejoining. Preserve the metadata directory before attempting recovery. [StarRocks metadata recovery](https://docs.starrocks.io/docs/administration/Meta_recovery/).
@@ -376,4 +378,4 @@ CRED-1 failed because the replacement BE read a stale password and could not aut
 
 2. **Upgrades need a scale-up and scale-down plan.** Make replacement capacity available in the disk's zone before removing a worker. Replace members in controlled steps. Check membership and tablet health before proceeding.
 
-3. **Reserve a two-to-three-minute maintenance window for GKE upgrades.** This is our operating allowance for the workload. In our seven months of production experience, the cluster became available again in approximately two to three seconds after the interruptions we encountered. That brief interruption was acceptable for us. FE metadata recovery can take longer if BDB JE state is invalid or metadata is damaged, so we prefer blue-green upgrades for planned maintenance.
+3. **Reserve two to three minutes for possible service interruption during GKE maintenance.** This is our operating allowance for this workload. The two lab leader-restart runs verified full recovery in 58 and 66 seconds. Separately, in our seven months of production experience, service became available again within roughly two to three seconds after the interruptions we encountered. For planned upgrades, we prefer blue-green for the time it gives us to check recovery between batches.
