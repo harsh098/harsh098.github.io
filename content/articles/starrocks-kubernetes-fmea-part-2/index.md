@@ -72,7 +72,7 @@ Before each test, we define the conditions the cluster must satisfy during the f
    - With one BE unavailable, valid writes must succeed when two healthy replicas of every affected tablet can acknowledge them.
    - Every acknowledged test row must remain readable after the BE recovers.
 
-3. **Quorum safety, Split Brain, and Byzantine behaviour.**
+3. **Quorum safety and Split Brain.**
    - A metadata change requires participation from at least two of our three voting FEs.
    - An isolated FE must never report a metadata change as committed without that voting majority.
    - A minority-side metadata probe must remain absent after recovery if the client received a rejection before any commit.
@@ -81,9 +81,8 @@ Before each test, we define the conditions the cluster must satisfy during the f
    - With `write_quorum = MAJORITY`, each affected tablet requires acknowledgments from at least two of its three replicas.
    - If an affected tablet has fewer than two available replicas, the load must never report success.
    - A stale read from the minority FE is acceptable for this test. It does not demonstrate write availability or a metadata commit.
-   - An FE that knowingly reports a metadata commit without a voting majority exhibits the Byzantine behaviour discussed in Part 1.
 
-The partition injects link omission. We use it to check quorum safety and watch for the incorrect behaviour described above.
+The partition injects link omission. If an isolated FE acknowledges a metadata commit without a voting majority, it violates quorum safety.
 
 A violation of a required condition means the test fails. We record whether the failure affects safety, availability, or recovery.
 
@@ -99,14 +98,13 @@ We use the invariants above to define each test. Before each fault, we verify th
 | --- | --- | --- | --- | --- | --- |
 | FE recovery | FE-1 | Cordon the follower's worker and force-delete the follower pod. Attempt a metadata change through a surviving FE. Uncordon the worker and check recovery. | FE process Crash-Recovery. | The two surviving voters commit the metadata probe. The replacement rejoins. All three FEs are alive with one leader, and the probe remains visible. | The connected majority cannot commit the probe, the follower cannot rejoin, or an acknowledged metadata change disappears. |
 | FE recovery | FE-2 | Cordon the leader's worker and force-delete the leader pod. Attempt a metadata change through a surviving FE. Uncordon the worker and check recovery. | FE process Crash-Recovery and leader election. | The surviving voters elect one leader and commit the probe. The former leader rejoins, and the acknowledged probe remains visible. | The surviving voters cannot elect a leader or commit metadata, the former leader cannot rejoin, or the acknowledged probe disappears. |
-| FE quorum safety | FE-3 | Isolate the leader's zone from the other database pods. Verify DNS and connectivity. Attempt distinct metadata changes on both sides and a data write on the majority side. Remove the partition and check recovery. | Network partition through link omission. Check for Split Brain and the Byzantine behaviour described in the invariants. | Majority-side metadata and data writes succeed. The minority reports no committed metadata change. Its rejected probe remains absent after recovery. All members and tablet replicas recover. | A minority FE confirms a metadata commit without two voters, both sides commit conflicting metadata, an acknowledged write disappears, or membership and replicas fail to recover. |
+| FE quorum safety | FE-3 | Isolate the leader's zone from the other database pods. Verify connectivity, then attempt distinct metadata changes on both sides and a data write on the majority side. Remove the partition and check recovery. | Network partition through link omission. | Majority-side metadata and data writes succeed. The minority acknowledges no metadata change, and its probe is absent after recovery. All members and tablet replicas recover. | A majority probe fails or disappears after recovery, the minority acknowledges a metadata commit or its probe appears after recovery, or membership and replicas fail to recover. |
 | BE availability and recovery | BE-1 | Cordon one worker and force-delete its BE pod. Confirm that StarRocks marks the BE down. Insert a unique row, then uncordon and check recovery. | BE process Crash-Recovery with one unavailable replica per affected tablet. | The insert succeeds with two healthy replicas per affected tablet. The row remains readable after recovery. All three BEs are alive, and every tablet has three healthy replicas on distinct BEs. | The insert fails despite two healthy replicas per affected tablet, the acknowledged row disappears, the BE cannot rejoin, or any replica remains unhealthy. |
 | Credential rotation | CRED-1 | Start ESO with a one-hour refresh interval. Rotate the database and provider passwords. Confirm the target Secret is stale, then restart one BE. Record the failure before applying the fix. | Credential synchronization delay exposed by BE Crash-Recovery. | The replacement BE authenticates and returns to service without a forced sync or another restart. All affected tablets regain three healthy replicas. | The replacement BE reads the old password and cannot authenticate or return to service. This is the expected failure of the rotation workflow. |
+| Planned maintenance | SURGE-1 | Upgrade the GKE worker pool using surge while recording insert acknowledgments and client errors. Verify worker and pod replacement, volume bindings, and tablet health. | Rolling worker replacement and FE/BE Crash-Recovery. | Every acknowledged insert remains readable. All FEs and BEs rejoin, all affected tablets regain three healthy replicas, and all six database volume bindings remain intact. | An acknowledged insert disappears, a member fails to rejoin, a volume binding changes, or tablet redundancy fails to recover. |
 
 
-The forced pod exits exercise database process Crash-Recovery. For any client timeout, we check the operation after recovery before we assign its outcome.
-
-
+The cordon and force-delete tests exercise database process Crash-Recovery. Planned worker drain as a standalone test and abrupt worker loss remain open from Part 1. For any client timeout, we check the operation after recovery before we assign its outcome.
 
 ## FE-1 : Follower recovery
 
@@ -132,6 +130,8 @@ Run the test from the repository directory.
 python3 scripts/run-member-test.py FE-1
 ```
 
+Runner summary from the 25 November rerun (`20261125T165622Z-fa04ca`). The baseline and recovery lines summarize the runner's smoke checks. [FE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#fe-1).
+
 ```text
 Baseline: 3 alive FEs, 3 alive BEs, 12 healthy tablet replicas.
 Outage: starrocks-fmea-fe-2 Alive=false.
@@ -142,6 +142,16 @@ Recovery: 3 alive FEs, 3 alive BEs, 12 healthy replicas.
 Storage: same PVC claims; replacement pod has a new UID.
 Status: PASS
 ```
+
+In the outage snapshot from `SHOW FRONTENDS`, the relevant fields were:
+
+| FE | Role | Alive |
+| --- | --- | --- |
+| `fe-0` | LEADER | true |
+| `fe-1` | FOLLOWER | true |
+| `fe-2` | FOLLOWER | false |
+
+The earlier run selected `fe-1` as the target. In both runs, `fe-0` remained leader. [Earlier FE-1 run](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-earlier-results.md#fe-1).
 
 ### Status
 
@@ -172,6 +182,8 @@ Run the test from the repository directory.
 python3 scripts/run-member-test.py FE-2
 ```
 
+Runner summary from the successful 25 November retry (`20261125T165854Z-d79b11`). The first attempt stopped after a membership query hit a DNS resolution error. [FE-2 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#fe-2).
+
 ```text
 Baseline: 3 alive FEs, 3 alive BEs, 12 healthy tablet replicas.
 Outage: starrocks-fmea-fe-2 Alive=false.
@@ -183,7 +195,15 @@ Storage: same PVC claims; replacement pod has a new UID.
 Status: PASS
 ```
 
-In the run shown above, we first saw the replacement leader 9 seconds after the recorded pod deletion and verified full recovery at 66 seconds. In the earlier run, the membership check showed the replacement leader and confirmed the old FE was down at 21 seconds. We verified full recovery at 58 seconds. Full recovery included membership, tablet health, and metadata readback. These times mark when our checks observed each state. [FE-2 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e11d27c0543769eb3c5be56854d3be953afc59b1/docs/part-2-results.md#fe-2) · [Earlier FE-2 run](https://github.com/harsh098/starrocks-gke-fmea/blob/e11d27c0543769eb3c5be56854d3be953afc59b1/docs/part-2-earlier-results.md#fe-2).
+When `SHOW FRONTENDS` confirmed the former leader was down, it reported these values:
+
+| FE | Role | Alive |
+| --- | --- | --- |
+| `fe-0` | FOLLOWER | true |
+| `fe-1` | LEADER | true |
+| `fe-2` | FOLLOWER | false |
+
+We first saw the new leader 9 seconds after requesting the pod deletion. We verified full recovery at 66 seconds. In the earlier run, we observed `fe-2` leading and `fe-0` down at 21 seconds. We verified full recovery at 58 seconds. These times mark when the checks observed each state. [Earlier FE-2 run](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-earlier-results.md#fe-2).
 
 ### Tip
 
@@ -191,17 +211,19 @@ BDB JE stores replication state in the FE metadata directory, configured through
 
 For planned GKE maintenance, we prefer blue-green upgrades over the default surge strategy. Blue-green creates replacement capacity before draining the old pool and provides batch and pool soak periods. Use that time to check FE membership, metadata writes, and tablet recovery before continuing. [GKE upgrade strategies](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/node-pool-upgrade-strategies).
 
+Blue-green upgrade behavior and metadata corruption remain untested in this lab.
+
 ### Status
 
 **PASS.** The client probe succeeded during the outage, and the database recovered.
 
 ### Identified Risks
 
-A leader re-election and failover can briefly drop TCP connections which may interrupt client requests. Given Starrocks does not support Transactional DDL, keep backups handy to avoid broken schema state in case an outage occurs during a Schema change. This is rare, but a perfectly possible failure mode when running a DB on Kubernetes.
+A client can lose its connection during a leader handoff and be unsure whether StarRocks accepted a schema change. StarRocks journals schema-change jobs, and several `ALTER TABLE` operations run asynchronously. If the connection drops, check `SHOW ALTER TABLE` and the resulting schema before retrying. This test created a database after failover. Recovery of an in-flight schema change needs a separate test. [StarRocks 3.5.21 schema-change source](https://github.com/StarRocks/starrocks/blob/3.5.21/fe/fe-core/src/main/java/com/starrocks/alter/SchemaChangeHandler.java#L1946) · [ALTER TABLE reference](https://docs.starrocks.io/docs/sql-reference/sql-statements/table_bucket_part_index/ALTER_TABLE/).
 
 ## FE-3 : Leader isolation
 
-We isolate the leader’s zone from the other database pods. We test metadata writes from both sides, then restore communication and inspect the committed state.
+We isolate the leader’s zone from the other database pods. We check whether the connected majority can commit metadata and what the client sees when it tries the isolated FE. We then restore communication and inspect the committed state.
 
 ![FE-3 test layout](fe-3.png)
 
@@ -211,7 +233,7 @@ We isolate the leader’s zone from the other database pods. We test metadata wr
 
 1. Find the leader and its zone.
 2. Apply the partition. Verify DNS, blocked cross-zone links, and communication between the majority FEs.
-3. Attempt distinct database creates on the majority and minority sides.
+3. Create a unique database from the majority side, then try a different database from the isolated FE.
 4. Insert a unique row from the majority side.
 5. Remove the partition. Check both database names, the row, all members, and tablet replicas.
 
@@ -222,6 +244,8 @@ Run the test from the repository directory.
 ```shell
 bash scripts/run-partition-test.sh
 ```
+
+Runner summary from the 25 November rerun (`FE-3-20261125T170028Z`). The runner isolated `fe-1`. [FE-3 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#fe-3).
 
 ```text
 FE-3: starting baseline and connectivity checks.
@@ -234,13 +258,21 @@ Recovery: 3 alive FEs, 3 alive BEs, 12 healthy replicas.
 Status: PASS
 ```
 
+The minority probe ran through `kubectl exec` and connected to the SQL port from inside the isolated pod. The client returned this error:
+
+```text
+ERROR 2003 (HY000): Can't connect to MySQL server on '127.0.0.1:9030' (111)
+```
+
+The NetworkPolicy blocked links between pods. The loopback error shows that the local SQL port refused the connection. StarRocks can shut down the former leader on demotion because its in-memory metadata cannot be rolled back. This self-fencing behavior is consistent with what we saw. The run did not capture an FE shutdown log or container exit state to confirm the cause. [Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/) · [StarRocks leader transfer design](https://github.com/StarRocks/starrocks/issues/63357).
+
 ### Status
 
-**PASS.** The client probe succeeded during the outage, and the database recovered.
+**PASS for the observed interval.** The majority database and row were present after recovery. The minority probe could not connect, and its database was absent.
 
 ### Identified Risks
 
-The policy simulates a database network partition. DNS and Kubernetes control-plane access remain available.
+DNS and Kubernetes control-plane access remained available. The minority probe ran once, after the connectivity checks and majority DDL. This leaves the interval immediately after isolation unobserved. To test that interval, start timestamped probes on both sides before applying the partition. Use a unique name for each attempt, record the former leader’s FE logs and container exit state, and reconcile all attempted changes after recovery.
 
 ## BE-1 : Backend availability
 
@@ -266,6 +298,8 @@ Run the test from the repository directory.
 python3 scripts/run-member-test.py BE-1
 ```
 
+Runner summary from the 25 November rerun (`20261125T170449Z-71b220`). [BE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#be-1).
+
 ```text
 Baseline: 3 alive FEs, 3 alive BEs, 12 healthy tablet replicas.
 Outage: starrocks-fmea-be-0 Alive=false.
@@ -276,7 +310,7 @@ Storage: same PVC claims; replacement pod has a new UID.
 Status: PASS
 ```
 
-The tablet checks recorded the following states. This can be manually verified by running `ADMIN SHOW REPLICA STATUS`
+We checked the replica states with `ADMIN SHOW REPLICA STATUS`.
 
 | Check | Healthy replicas | DEAD replicas |
 | --- | --- | --- |
@@ -289,7 +323,7 @@ The tablet checks recorded the following states. This can be manually verified b
 
 ### Identified Risks
 
-The cluster has only two available replicas per affected tablet during this outage. Another unavailable replica can prevent majority writes. In a cluster of N nodes, we can find the max failures using  the relation N ≥ 2f + 1, which means, for a cluster of 3 nodes, atleast 2 nodes need to be available. 
+With `write_quorum = MAJORITY`, each tablet needed two of its three replicas to acknowledge a write. The two surviving BEs already held one replica of each tablet, so they had no eligible destination for a third copy. This left the affected tablets under-replicated until the BE returned. Another eligible BE could also provide a destination for repair. Losing one of the two remaining replicas of any affected tablet would prevent majority writes to that tablet. [StarRocks replica management](https://docs.starrocks.io/docs/administration/management/resource_management/Replica/).
 
 ## CRED-1 : Password rotation
 
@@ -318,7 +352,7 @@ Run the test from the repository directory.
 bash scripts/run-credential-test.sh
 ```
 
-The replacement BE read the stale password and failed to authenticate.
+In the 25 November run (`CRED-1-20261125T170625Z`), the replacement BE read the stale password and failed to authenticate. [CRED-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#cred-1).
 
 ```text
 ERROR 1045 (28000): Access denied for user 'root' (using password: YES)
@@ -352,19 +386,93 @@ kubectl -n starrocks delete pod starrocks-fmea-be-0 --wait=false
 
 The runner checks the acknowledged row and all tablet replicas before restoring the original credential.
 
+## SURGE-1 : GKE surge upgrade
+
+We upgrade the GKE worker pool while clients write to StarRocks. We track client errors during the handoff, then check whether every acknowledged insert survives and the replacement pods mount their original volumes.
+
+![SURGE-1 test layout showing one worker being replaced across three zones](surge-1.png)
+
+*Schematic placement. GKE replaces workers one zone at a time.*
+
+### Procedure
+
+1. For a fresh lab, set `node_upgrade_strategy = "SURGE"` in `infra/terraform.tfvars` before provisioning. Verify that the pool has `maxSurge=1`, `maxUnavailable=0`, and quota for one extra worker. Keep the StarRocks images fixed.
+2. Record the worker, pod, and volume identities. Start one write probe through the FE Service and one through a surviving FE. Track the insert ID and result of every request.
+3. Select a GKE version compatible with the control plane. Upgrade the control plane first if required, then upgrade the worker pool. Confirm that GKE actually replaced the workers.
+4. Compare the acknowledged insert IDs with the recovered table. Check FE and BE membership, tablet replicas, and the original volume bindings.
+
+### Observations
+
+Start the collector from the lab repository:
+
+```bash
+python3 scripts/capture-surge.py \
+  --output .local/surge-01 --probe-database fmea_surge_01 --duration 5400
+```
+
+After the collector creates the probe table, start the FE Service client in a separate terminal:
+
+```bash
+source scripts/common.sh
+lab_context
+kubectl apply -f experiments/surge-client.yaml
+kubectl -n starrocks rollout status deployment/fmea-surge-client
+kubectl -n starrocks logs deployment/fmea-surge-client -c client --follow --timestamps
+```
+
+Keep the client logs across pod replacements. In a third terminal, select a supported target version and request the worker upgrade:
+
+```bash
+source scripts/common.sh
+lab_context
+read -r -p 'Target GKE version: ' target_version
+gcloud container clusters upgrade "$("$TF" -chdir=infra output -raw cluster_name)" \
+  --node-pool experiments --cluster-version "$target_version" \
+  --region "$("$TF" -chdir=infra output -raw region)" \
+  --project "$("$TF" -chdir=infra output -raw project_id)"
+```
+
+After recovery, stop the probes and confirm the lab baseline:
+
+```bash
+kubectl -n starrocks scale deployment/fmea-surge-client --replicas=0
+touch .local/surge-01/STOP
+./scripts/smoke-test.sh
+```
+
+The 21 November run upgraded GKE from `1.36.4-gke.2377000` to `1.36.5-gke.1259000`. The table summarizes the recorded observations. [SURGE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-earlier-results.md#surge-1) · [Full procedure and reconciliation](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/experiments/surge-upgrade.md).
+
+| Check | Observed result |
+| --- | --- |
+| Worker and pod replacement | All 3 workers and 6 StarRocks pods replaced. StarRocks images unchanged. |
+| Leader handoff | FE-1 took over from FE-2. FE-2 rejoined as a follower. |
+| Acknowledged inserts | All 279 remained readable. The FE Service client acknowledged 192 and the exec probe acknowledged 87. |
+| Direct insert errors | Two requests failed during the handoff. Neither insert ID appeared after recovery. |
+| Storage and replicas | All 6 volume bindings stayed intact. All 3 FEs and 3 BEs returned, with 12 healthy baseline replicas and 3 healthy probe replicas. |
+
+### Status
+
+**PASS for write retention and recovery.** The upgrade preserved every acknowledged insert and restored all members and replicas. The two failed requests exposed a brief availability impact during the handoff.
+
+### Identified Risks
+
+An existing three-replica table can accept majority writes with two healthy copies per tablet. Creating a new three-replica table still requires three eligible BEs. In this run, two create attempts were rejected while only two BEs were alive, and another DDL attempt failed with a closed connection. Check the outcome of a timed-out request before retrying.
+
 ## Conclusion
 
 These tests let us examine Safety, Availability, and Recovery separately. The cluster continued through a single-member outage and recovered its replicas. Password rotation exposed a gap in how we coordinated the database credential, ESO, and container restarts.
 
 ### Safety
 
-The connected FE majority committed metadata changes during the partition. The isolated FE refused the SQL connection, and its probe database was absent after recovery. We observed no Split Brain in this run.
+The connected FE majority committed metadata changes during the partition. At the time of the minority probe, the former leader’s loopback SQL port refused the connection. We found no minority probe database after recovery.
 
-The acknowledged inserts remained readable after recovery. This met our write-retention requirement for the tested disruptions.
+The acknowledged inserts remained readable after recovery, including all 279 from the surge upgrade.
 
 ### Availability
 
 The cluster accepted metadata writes with one voting FE unavailable. When the leader disappeared, the remaining voters elected a replacement. Existing-table writes also succeeded with one BE down and two replicas available per affected tablet.
+
+During the surge upgrade, two direct inserts failed during the leader handoff. Creating a new three-replica table also depended on having three eligible BEs available.
 
 ### Recovery
 
@@ -378,4 +486,6 @@ CRED-1 failed because the replacement BE read a stale password and could not aut
 
 2. **Upgrades need a scale-up and scale-down plan.** Make replacement capacity available in the disk's zone before removing a worker. Replace members in controlled steps. Check membership and tablet health before proceeding.
 
-3. **Reserve two to three minutes for possible service interruption during GKE maintenance.** This is our operating allowance for this workload. The two lab leader-restart runs verified full recovery in 58 and 66 seconds. Separately, in our seven months of production experience, service became available again within roughly two to three seconds after the interruptions we encountered. For planned upgrades, we prefer blue-green for the time it gives us to check recovery between batches.
+3. **Reserve two to three minutes for possible service interruption during GKE maintenance.** This is our operating allowance for this workload. The two lab leader-restart runs verified full recovery in 58 and 66 seconds. Separately, in our production experience, service became available again within roughly two to three seconds after the interruptions we encountered. For planned upgrades, we prefer blue-green for the time it gives us to check recovery between batches.
+
+4. **Use batch ingestion and a replayable source.** For analytical workloads, prefer batch writes through Stream Load. Its asynchronous Merge Commit mode can accept data before the merged transaction finishes, so verify the final transaction status. For continuous ingestion, Kafka with Routine Load provides an asynchronous path. Keep source data long enough to replay batches during recovery, and design retries to avoid duplicate rows. [Stream Load](https://docs.starrocks.io/docs/loading/StreamLoad/), [Kafka Routine Load](https://docs.starrocks.io/docs/loading/kafka/RoutineLoad/).
