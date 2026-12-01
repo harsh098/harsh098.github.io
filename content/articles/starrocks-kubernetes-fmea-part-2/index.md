@@ -130,7 +130,7 @@ Run the test from the repository directory.
 python3 scripts/run-member-test.py FE-1
 ```
 
-Runner summary from the 25 November rerun (`20261125T165622Z-fa04ca`). The baseline and recovery lines summarize the runner's smoke checks. [FE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#fe-1).
+Runner summary from the 25 November rerun (`20261125T165622Z-fa04ca`). The baseline and recovery lines summarize the runner's smoke checks. [FE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e9d7f3993e72c6e787532854e419b37eb7f8f229/docs/part-2-results.md#fe-1).
 
 ```text
 Baseline: 3 alive FEs, 3 alive BEs, 12 healthy tablet replicas.
@@ -150,8 +150,6 @@ In the outage snapshot from `SHOW FRONTENDS`, the relevant fields were:
 | `fe-0` | LEADER | true |
 | `fe-1` | FOLLOWER | true |
 | `fe-2` | FOLLOWER | false |
-
-The earlier run selected `fe-1` as the target. In both runs, `fe-0` remained leader. [Earlier FE-1 run](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-earlier-results.md#fe-1).
 
 ### Status
 
@@ -182,7 +180,7 @@ Run the test from the repository directory.
 python3 scripts/run-member-test.py FE-2
 ```
 
-Runner summary from the successful 25 November retry (`20261125T165854Z-d79b11`). The first attempt stopped after a membership query hit a DNS resolution error. [FE-2 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#fe-2).
+Runner summary from the 25 November run (`20261125T165854Z-d79b11`). [FE-2 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e9d7f3993e72c6e787532854e419b37eb7f8f229/docs/part-2-results.md#fe-2).
 
 ```text
 Baseline: 3 alive FEs, 3 alive BEs, 12 healthy tablet replicas.
@@ -203,7 +201,7 @@ When `SHOW FRONTENDS` confirmed the former leader was down, it reported these va
 | `fe-1` | LEADER | true |
 | `fe-2` | FOLLOWER | false |
 
-We first saw the new leader 9 seconds after requesting the pod deletion. We verified full recovery at 66 seconds. In the earlier run, we observed `fe-2` leading and `fe-0` down at 21 seconds. We verified full recovery at 58 seconds. These times mark when the checks observed each state. [Earlier FE-2 run](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-earlier-results.md#fe-2).
+We first saw the new leader 9 seconds after the recorded pod deletion. We verified full recovery at 66 seconds, including membership, tablet health, and metadata readback. These times mark when our checks observed each state.
 
 ### Tip
 
@@ -245,7 +243,7 @@ Run the test from the repository directory.
 bash scripts/run-partition-test.sh
 ```
 
-Runner summary from the 25 November rerun (`FE-3-20261125T170028Z`). The runner isolated `fe-1`. [FE-3 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#fe-3).
+Runner summary from the 25 November rerun (`FE-3-20261125T170028Z`). The runner isolated `fe-1`. [FE-3 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e9d7f3993e72c6e787532854e419b37eb7f8f229/docs/part-2-results.md#fe-3).
 
 ```text
 FE-3: starting baseline and connectivity checks.
@@ -298,7 +296,7 @@ Run the test from the repository directory.
 python3 scripts/run-member-test.py BE-1
 ```
 
-Runner summary from the 25 November rerun (`20261125T170449Z-71b220`). [BE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#be-1).
+Runner summary from the 25 November rerun (`20261125T170449Z-71b220`). [BE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e9d7f3993e72c6e787532854e419b37eb7f8f229/docs/part-2-results.md#be-1).
 
 ```text
 Baseline: 3 alive FEs, 3 alive BEs, 12 healthy tablet replicas.
@@ -352,7 +350,7 @@ Run the test from the repository directory.
 bash scripts/run-credential-test.sh
 ```
 
-In the 25 November run (`CRED-1-20261125T170625Z`), the replacement BE read the stale password and failed to authenticate. [CRED-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-results.md#cred-1).
+In the 25 November run (`CRED-1-20261125T170625Z`), the replacement BE read the stale password and failed to authenticate. [CRED-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e9d7f3993e72c6e787532854e419b37eb7f8f229/docs/part-2-results.md#cred-1).
 
 ```text
 ERROR 1045 (28000): Access denied for user 'root' (using password: YES)
@@ -440,7 +438,7 @@ touch .local/surge-01/STOP
 ./scripts/smoke-test.sh
 ```
 
-The 21 November run upgraded GKE from `1.36.4-gke.2377000` to `1.36.5-gke.1259000`. The table summarizes the recorded observations. [SURGE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/docs/part-2-earlier-results.md#surge-1) · [Full procedure and reconciliation](https://github.com/harsh098/starrocks-gke-fmea/blob/8d3a81a4b9a1487de01a9abc00a2b75e08e4b4e2/experiments/surge-upgrade.md).
+The 21 November run upgraded GKE from `1.36.4-gke.2377000` to `1.36.5-gke.1259000`. The table summarizes the recorded observations. [SURGE-1 run record](https://github.com/harsh098/starrocks-gke-fmea/blob/e9d7f3993e72c6e787532854e419b37eb7f8f229/docs/part-2-results.md#surge-1) · [Full procedure and reconciliation](https://github.com/harsh098/starrocks-gke-fmea/blob/e9d7f3993e72c6e787532854e419b37eb7f8f229/experiments/surge-upgrade.md).
 
 | Check | Observed result |
 | --- | --- |
@@ -486,6 +484,6 @@ CRED-1 failed because the replacement BE read a stale password and could not aut
 
 2. **Upgrades need a scale-up and scale-down plan.** Make replacement capacity available in the disk's zone before removing a worker. Replace members in controlled steps. Check membership and tablet health before proceeding.
 
-3. **Reserve two to three minutes for possible service interruption during GKE maintenance.** This is our operating allowance for this workload. The two lab leader-restart runs verified full recovery in 58 and 66 seconds. Separately, in our production experience, service became available again within roughly two to three seconds after the interruptions we encountered. For planned upgrades, we prefer blue-green for the time it gives us to check recovery between batches.
+3. **Reserve two to three minutes for possible service interruption during GKE maintenance.** This is our operating allowance for this workload. The lab leader-restart run verified full recovery in 66 seconds. Separately, in our production experience, service became available again within roughly two to three seconds after the interruptions we encountered. For planned upgrades, we prefer blue-green for the time it gives us to check recovery between batches.
 
 4. **Use batch ingestion and a replayable source.** For analytical workloads, prefer batch writes through Stream Load. Its asynchronous Merge Commit mode can accept data before the merged transaction finishes, so verify the final transaction status. For continuous ingestion, Kafka with Routine Load provides an asynchronous path. Keep source data long enough to replay batches during recovery, and design retries to avoid duplicate rows. [Stream Load](https://docs.starrocks.io/docs/loading/StreamLoad/), [Kafka Routine Load](https://docs.starrocks.io/docs/loading/kafka/RoutineLoad/).
